@@ -1319,6 +1319,32 @@ int main() {
         bad.source.payload = "* stb\nR1 a 0 1k\nV1 a 0 dc 1\n.stb dec 5 1k 1meg R1\n.end\n";
         check(!engine->createSession()->runStb(bad, {}).converged, ".stb refuses a probe that is not a voltage source");
     }
+    {   // .sp against closed forms: a series R between 50 ohm ports has S11 = R/(R + 100), S21 = 100/(R + 100), no Z matrix, and as
+        // an attenuator at T its noise factor is 1 + (T/290)(R/50). A shunt R has no Y matrix, so no noise figure to reckon
+        std::printf("\n== sp ==\n");
+        auto sp = [](const std::string& deck) {
+            auto engine = ISimulationEngine::create();
+            engine->setPrecisionMode(PrecisionMode::Native_F64);
+            SimulationRequestDTO req;
+            req.source.payload = "* sp\n" + deck + ".end\n";
+            return engine->createSession()->runSp(req, {});
+        };
+        const std::string two = "V1 a 0 portnum 1\nV2 b 0 portnum 2\n", sweep = ".sp dec 1 1meg 100meg";
+        const auto r = sp(two + "R1 a b 100\n" + sweep + " 1\n");
+        const auto& x = r.extended.sp;
+        const double nf = 10 * std::log10(1 + 300.15 / 290 * 2);
+        check(r.converged && x.ports == 2 && x.s.size() == 3 && std::abs(x.s[1][0] - 0.5) < 1e-9 && std::abs(x.s[1][2] - 0.5) < 1e-9 &&
+                  std::abs(x.y[1][0] - 0.01) < 1e-11 && std::isinf(x.z[1][0].real()),
+              ".sp: 100 ohm between two 50 ohm ports: S11 = S21 = 0.5, Y11 = 10 mS, no Z");
+        check(r.converged && std::abs(x.nf[1] - nf) < 1e-6, ".sp: its noise figure is an attenuator's (" + std::to_string(r.converged ? x.nf[1] : 0) + " dB, " + std::to_string(nf) + ")");
+        const auto shunt = sp(two + "R1 a 0 25\nV3 a b 0\n" + sweep + "\n");
+        check(shunt.converged && std::abs(shunt.extended.sp.s[0][0] + 0.5) < 1e-4 && std::abs(shunt.extended.sp.s[0][1] - 0.5) < 1e-4,
+              ".sp: 25 ohm to ground at both ports: S11 = -0.5, S21 = 0.5");
+        check(!sp("V1 a 0 portnum 1\nV2 b 0 portnum 3\nR1 a b 1\n" + sweep + "\n").converged && !sp("V1 a 0 portnum 1\nV2 b 0 portnum 1\nR1 a b 1\n" + sweep + "\n").converged &&
+                  !sp("V1 a 0 1\nR1 a 0 1\n" + sweep + "\n").converged && !sp("V1 a 0 portnum 1\nR1 a 0 1\n" + sweep + " 1\n").converged &&
+                  !sp("V1 a 0 z0 50\nR1 a 0 1\n" + sweep + "\n").converged,
+              ".sp refuses ports with a gap or a duplicate number, no port, a noise figure of one port, and Z0 without PORTNUM");
+    }
     {   // .pss (shooting Newton) on driven circuits. A 1 MHz sine into RC = 1 us: the period is |H| sin(wt + arg H),
         // H = 1/(1 + jwRC), from the first iteration on (a linear circuit's shooting is exact in one Newton step)
         std::printf("\n== pss ==\n");

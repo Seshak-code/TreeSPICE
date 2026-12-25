@@ -989,6 +989,39 @@ SimulationResponseDTO SessionImpl::runStb(const SimulationRequestDTO& req, const
     return r;
 }
 
+// ── S parameters between the ports ────────────────────────────────────────
+SimulationResponseDTO SessionImpl::runSp(const SimulationRequestDTO& req, const EngineCallbacks& /*cb*/) {
+    status_.store(JobStatus::Running);
+    SimulationResponseDTO r;
+    r.jobId        = jobId_;
+    r.analysisType = AnalysisTypeDTO::SPARAMETERS;
+    SPICEParseResult parsed;
+    if (deserialiseRequest(req, parsed, r, false, false, false, true)) {
+        CircuitSim sim;
+        sim.execMode = selectExecMode(precision_);
+        const auto freqs = parsed.hasSP ? CircuitSim::acFrequencies(parsed.spSweep, parsed.spPoints, parsed.spStart, parsed.spStop, true) : std::vector<double>{};  // ngspice steps .sp as .noise
+        if (!parsed.hasSP)
+            r.errorDetail = "S parameters need .sp dec|oct|lin n fstart fstop [donoise].";
+        else if (freqs.empty())
+            r.errorDetail = ".sp needs a sweep (0 < fstart <= fstop).";
+        else if (parsed.hierarchical)
+            r.errorDetail = ".sp drives each port alone: it needs the flat netlist, not .options hier";
+        else if (SolverStep dc = sim.solveDC(parsed.netlist); !dc.stats.converged)
+            r.errorDetail = "DC operating point failed before the S parameters: " + dc.stats.error_detail;
+        else {
+            const auto s = sim.solveSp(parsed.netlist, freqs, parsed.spNoise);
+            r.errorDetail = s.error;
+            r.converged = s.error.empty();
+            r.extended.hasSp = r.converged;
+            r.extended.sp = {s.ports, freqs, s.s, s.y, s.z, s.nf, s.nfmin, s.rn, s.sopt};
+            r.scaleName = "frequency";
+        }
+        r.backend = backendOf(sim, precision_);
+    }
+    finish(r);
+    return r;
+}
+
 // ── Periodic steady state: shooting Newton; small signal and noise about it ──
 // The netlist's .pss solved (its card validated); the error, else ""
 static std::string periodicSteadyState(SPICEParseResult& parsed, CircuitSim& sim, CircuitSim::PssResult& s) {

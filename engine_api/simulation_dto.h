@@ -45,7 +45,8 @@ enum class AnalysisTypeDTO : int {
     PERIODIC_STEADY_STATE = 10,
     PERIODIC_AC       = 11,
     PERIODIC_NOISE    = 12,
-    HARMONIC_BALANCE  = 13
+    HARMONIC_BALANCE  = 13,
+    SPARAMETERS       = 14
 };
 
 inline std::string analysisTypeToString(AnalysisTypeDTO t) {
@@ -60,6 +61,7 @@ inline std::string analysisTypeToString(AnalysisTypeDTO t) {
         case AnalysisTypeDTO::POLE_ZERO:         return "POLE_ZERO";
         case AnalysisTypeDTO::FOURIER:           return "FOURIER";
         case AnalysisTypeDTO::STABILITY:         return "STABILITY";
+        case AnalysisTypeDTO::SPARAMETERS:       return "SPARAMETERS";
         case AnalysisTypeDTO::PERIODIC_STEADY_STATE: return "PERIODIC_STEADY_STATE";
         case AnalysisTypeDTO::PERIODIC_AC:       return "PERIODIC_AC";
         case AnalysisTypeDTO::PERIODIC_NOISE:    return "PERIODIC_NOISE";
@@ -230,6 +232,15 @@ struct StbResultDTO {
     std::vector<std::complex<double>> loopGain, tv, ti;  // T, and the voltage and current injections' ratios
 };
 
+// .sp: S, Y and Z between the ports, each frequency's matrix ports by ports, row the port observed; with noise, two ports' figures
+struct SpResultDTO {
+    int ports = 0;
+    std::vector<double> frequencies;
+    std::vector<std::vector<std::complex<double>>> s, y, z;
+    std::vector<double> nf, nfmin, rn;  // dB, dB, ohm; empty without noise
+    std::vector<std::complex<double>> sopt;
+};
+
 // .pss: the shooting's outcome; the steady period itself is the response's waveformPoints (t0 .. t0 + 1/fundamental)
 struct PssResultDTO {
     double fundamental = 0.0, t0 = 0.0;
@@ -278,6 +289,8 @@ struct ExtendedAnalysisResultsDTO {
     FourierResultDTO fourier;
     bool hasStb = false;
     StbResultDTO stb;
+    bool hasSp = false;
+    SpResultDTO sp;
     bool hasPss = false;
     PssResultDTO pss;
     bool hasPac = false;

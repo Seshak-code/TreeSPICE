@@ -771,6 +771,17 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                     result_.stbStart = parseValue(tok[3]);
                     result_.stbStop = parseValue(tok[4]);
                 }
+                else if (keyword == ".SP") {
+                    // .sp dec|oct|lin n fstart fstop [donoise]: S parameters between the PORTNUM sources
+                    const std::string sw = tok.size() == 5 || tok.size() == 6 ? toUpper(tok[1]) : "";
+                    if (sw != "DEC" && sw != "OCT" && sw != "LIN") throw std::runtime_error(".sp expects dec|oct|lin n fstart fstop [donoise]");
+                    result_.hasSP = true;
+                    result_.spSweep = sw == "DEC" ? "dec" : sw == "OCT" ? "oct" : "lin";
+                    result_.spPoints = static_cast<int>(parseValue(tok[2]));
+                    result_.spStart = parseValue(tok[3]);
+                    result_.spStop = parseValue(tok[4]);
+                    result_.spNoise = tok.size() == 6 && parseValue(tok[5]) != 0.0;
+                }
                 else if (keyword == ".PAC") {
                     // .pac dec|oct|lin n fstart fstop maxsideband: small signal about the deck's .pss, the sources' AC
                     const std::string sw = tok.size() == 6 ? toUpper(tok[1]) : "";
@@ -2258,7 +2269,31 @@ void SPICEParser::parseVoltSrc(const std::vector<std::string>& tok, TensorBlock&
     vs.name = toUpper(tok[0]);
     vs.nodePositive = nodeIndex(tok[1]);
     vs.nodeNegative = nodeIndex(tok[2]);
-    parseSourceSpec(tok, vs, vs.voltage_V);
+    // PORTNUM n [Z0 ohms] anywhere after the nodes: they leave before the source's values are read
+    std::vector<std::string> card;
+    for (size_t i = 0; i < tok.size(); ++i) {
+        const std::string k = i > 2 ? toUpper(tok[i]) : "";
+        if (k == "PWR" || k == "PHASE") throw std::runtime_error(tok[0] + ": a port's " + k + " is not supported");
+        if (k != "PORTNUM" && k != "Z0") { card.push_back(tok[i]); continue; }
+        if (i + 1 >= tok.size() || !isValue(tok[i + 1])) throw std::runtime_error(tok[0] + ": " + k + " needs a value");
+        const double v = parseValue(tok[++i]);
+        if (k == "Z0" ? !(v > 0.0) : v < 1.0 || v > 64.0 || v != std::floor(v)) throw std::runtime_error(tok[0] + ": " + (k == "Z0" ? "Z0 must be > 0" : "PORTNUM is 1 to 64"));
+        if (k == "Z0") vs.z0 = v;
+        else vs.port = static_cast<int>(v);
+    }
+    if (!vs.port && card.size() != tok.size()) throw std::runtime_error(tok[0] + ": Z0 is a port's: it needs PORTNUM");
+    parseSourceSpec(card, vs, vs.voltage_V);
+    if (vs.port) {
+        vs.portNode = vs.nodePositive;
+        vs.nodePositive = nodeIndex(tok[0] + "#res");  // ngspice's name for it
+        Resistor r{};
+        r.name = vs.name + "#Z0";
+        r.nodeTerminal1 = vs.portNode;
+        r.nodeTerminal2 = vs.nodePositive;
+        r.resistance_ohms = vs.z0;
+        r.noiseless = true;
+        blk.resistors.push_back(r);
+    }
     blk.voltageSources.push_back(vs);
 }
 

@@ -1981,6 +1981,145 @@ CircuitSim::StbResult CircuitSim::solveStb(TensorNetlist &netlist, const std::ve
   return r;
 }
 
+namespace {
+using Cplx = std::complex<double>;
+using CMatrix = std::vector<Cplx>;  // n by n, row major
+
+CMatrix times(const CMatrix &a, const CMatrix &b, int n) {
+  CMatrix c(a.size());
+  for (int i = 0; i < n; ++i)
+    for (int k = 0; k < n; ++k)
+      for (int j = 0; j < n; ++j) c[i * n + j] += a[i * n + k] * b[k * n + j];
+  return c;
+}
+// Gauss-Jordan with partial pivoting; every entry infinite when there is no inverse
+CMatrix inverse(CMatrix a, int n) {
+  CMatrix r(a.size());
+  double scale = 0.0;
+  for (const Cplx &v : a) scale = std::max(scale, std::abs(v));
+  for (int i = 0; i < n; ++i) r[i * n + i] = 1.0;
+  for (int c = 0; c < n; ++c) {
+    int p = c;
+    for (int i = c + 1; i < n; ++i) if (std::abs(a[i * n + c]) > std::abs(a[p * n + c])) p = i;
+    if (!(std::abs(a[p * n + c]) > 1e-13 * scale)) return CMatrix(a.size(), std::numeric_limits<double>::infinity());
+    for (int j = 0; j < n; ++j) std::swap(a[c * n + j], a[p * n + j]), std::swap(r[c * n + j], r[p * n + j]);
+    const Cplx d = 1.0 / a[c * n + c];
+    for (int j = 0; j < n; ++j) a[c * n + j] *= d, r[c * n + j] *= d;
+    for (int i = 0; i < n; ++i) {
+      if (i == c) continue;
+      const Cplx f = a[i * n + c];
+      for (int j = 0; j < n; ++j) a[i * n + j] -= f * a[c * n + j], r[i * n + j] -= f * r[c * n + j];
+    }
+  }
+  return r;
+}
+}  // namespace
+
+CircuitSim::SpResult CircuitSim::solveSp(TensorNetlist &netlist, const std::vector<double> &freqs, bool noise) {
+  SpResult r;
+  struct Port { std::string name; int plus, minus; double z0; };
+  std::map<int, Port> byNumber;
+  int total = 0;
+  for (const auto &sl : branchSlots(netlist, total))
+    for (const auto &v : sl.blk->voltageSources) {
+      if (!v.port) continue;
+      if (!byNumber.emplace(v.port, Port{v.name, sl.map(v.portNode), sl.map(v.nodeNegative), v.z0}).second) {
+        r.error = "sp: two sources are port " + std::to_string(v.port);
+        return r;
+      }
+    }
+  const int np = r.ports = (int)byNumber.size();
+  if (!np) { r.error = "sp needs a port: a voltage source with PORTNUM 1"; return r; }
+  if (byNumber.rbegin()->first != np) { r.error = "sp: the ports are numbered 1 to " + std::to_string(np) + ", one each"; return r; }
+  if (noise && np != 2) { r.error = "sp: its noise figure is between two ports, and there are " + std::to_string(np); return r; }
+  std::vector<Port> ports;
+  for (const auto &[n, p] : byNumber) ports.push_back(p);
+  ACSystem sys;
+  if (!acSystem(netlist, sys)) { r.error = "sp needs a converged DC operating point"; return r; }
+  const int n = sys.n;
+  std::vector<std::vector<double>> drive;
+  for (const Port &p : ports) {
+    const auto e = acExcitation(netlist, p.name);
+    std::vector<double> b(2 * n);
+    for (int i = 0; i < n && i < (int)e.size(); ++i) b[i] = e[i].real(), b[i + n] = e[i].imag();
+    drive.push_back(std::move(b));
+  }
+  std::vector<NoiseGen> gens;
+  if (noise)
+    if (r.error = noiseGenerators(netlist, gens, true); !r.error.empty()) return r;
+  std::unique_ptr<ContractionPlan> adjointPlan;
+  auto at = [&](const std::vector<double> &x, int g) { return g > 0 ? Cplx(x[g - 1], x[g - 1 + n]) : Cplx(); };
+  for (double f : freqs) {
+    const double w = 2.0 * M_PI * f;
+    const auto A = acMatrix(sys, w, false);
+    CMatrix s(np * np), one(np * np);
+    for (int j = 0; j < np; ++j) {
+      const SolverResult x = solveLinear(A, drive[j]);
+      if (!x.converged || (int)x.solution.size() != 2 * n) { r.error = "sp: the small-signal system is singular at " + std::to_string(f) + " Hz"; return r; }
+      for (int i = 0; i < np; ++i)
+        s[i * np + j] = (2.0 * (at(x.solution, ports[i].plus) - at(x.solution, ports[i].minus)) - (i == j ? 1.0 : 0.0)) * std::sqrt(ports[j].z0 / ports[i].z0);
+      one[j * np + j] = 1.0;
+    }
+    // Y = G (1 - S)(1 + S)^-1 G and Z = R (1 - S)^-1 (1 + S) R, with G = 1/sqrt(Z0) and R = sqrt(Z0)
+    CMatrix less(np * np), more(np * np);
+    for (int k = 0; k < np * np; ++k) less[k] = one[k] - s[k], more[k] = one[k] + s[k];
+    const CMatrix moreInv = inverse(more, np), lessInv = inverse(less, np);
+    const Cplx none(std::numeric_limits<double>::infinity(), 0.0);
+    CMatrix y = std::isinf(moreInv[0].real()) ? CMatrix(np * np, none) : times(less, moreInv, np);
+    CMatrix z = std::isinf(lessInv[0].real()) ? CMatrix(np * np, none) : times(lessInv, more, np);
+    for (int i = 0; i < np; ++i)
+      for (int j = 0; j < np; ++j) {
+        const double q = std::sqrt(ports[i].z0 * ports[j].z0);
+        if (!std::isinf(y[i * np + j].real())) y[i * np + j] /= q;
+        if (!std::isinf(z[i * np + j].real())) z[i * np + j] *= q;
+      }
+    if (noise) {
+      if (std::isinf(y[0].real())) { r.error = "sp: no admittance matrix at " + std::to_string(f) + " Hz, which the noise figure is reckoned from"; return r; }
+      // each generator's voltage at each port, by the adjoint: with the ports loaded by their Z0, V = -(Y + G0)^-1 i
+      const Csr_matrix AT = acMatrix(sys, w, true);
+      if (!adjointPlan) adjointPlan = std::make_unique<ContractionPlan>(planContraction(AT));
+      std::vector<std::vector<double>> z2;
+      for (const Port &p : ports) {
+        std::vector<double> b(2 * n);
+        if (p.plus > 0) b[p.plus - 1] = 1.0;
+        if (p.minus > 0) b[p.minus - 1] -= 1.0;
+        SolverResult x = solveContraction(AT, b, *adjointPlan);
+        if ((int)x.solution.size() != 2 * n) { r.error = "sp: linear solve failed at " + std::to_string(f) + " Hz"; return r; }
+        z2.push_back(std::move(x.solution));
+      }
+      CMatrix cv(4);
+      for (const auto &g : gens) {
+        Cplx t[2];
+        for (int i = 0; i < 2; ++i)  // the real system's transpose is the complex one's conjugate transpose: hence conj
+          t[i] = std::conj(at(z2[i], g.a) * netScale(netlist, g.a - 1) - at(z2[i], g.b) * netScale(netlist, g.b - 1));
+        const double psd = g.psdAt ? g.psdAt(f) : g.psd;
+        for (int i = 0; i < 2; ++i)
+          for (int j = 0; j < 2; ++j) cv[i * 2 + j] += psd * t[i] * std::conj(t[j]);
+      }
+      CMatrix m = y, mh(4);
+      for (int i = 0; i < 2; ++i) m[i * 3] += 1.0 / ports[i].z0;
+      for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j) mh[i * 2 + j] = std::conj(m[j * 2 + i]);
+      CMatrix cy = times(times(m, cv, 2), mh, 2);
+      for (Cplx &v : cy) v /= 4.0 * PhysicsConstants::K_BOLTZMANN * 290.0;
+      // Rn, the correlation admittance and the uncorrelated conductance (Rothe and Dahlke)
+      const double c22 = std::max(cy[3].real(), 1e-300), rn = c22 / std::norm(y[2]), y0 = 1.0 / ports[0].z0;
+      const Cplx ycor = y[0] - cy[1] / c22 * y[2];
+      const double gu = std::max(0.0, cy[0].real() - rn * std::norm(y[0] - ycor));
+      const Cplx yopt(std::sqrt(ycor.real() * ycor.real() + gu / rn), -ycor.imag());
+      const double fmin = 1.0 + 2.0 * rn * (ycor.real() + yopt.real());
+      r.rn.push_back(rn);
+      r.nfmin.push_back(10.0 * std::log10(fmin));
+      r.nf.push_back(10.0 * std::log10(fmin + rn / y0 * std::norm(y0 - yopt)));
+      r.sopt.push_back((y0 - yopt) / (y0 + yopt));
+    }
+    r.s.push_back(std::move(s));
+    r.y.push_back(std::move(y));
+    r.z.push_back(std::move(z));
+  }
+  return r;
+}
+
 // The noise generators at lastSolution_: each a current noise of psd [A^2/Hz] (psdAt(f) when coloured) between global
 // nodes a and b. switchesAsSolved: a switch's at its state (acSystem's), else at ROFF (ngspice's .noise)
 std::string CircuitSim::noiseGenerators(TensorNetlist &netlist, std::vector<NoiseGen> &gens, bool switchesAsSolved) {
@@ -1992,7 +2131,7 @@ std::string CircuitSim::noiseGenerators(TensorNetlist &netlist, std::vector<Nois
   for (const auto &sl : branchSlots(netlist, total)) {
     const auto &blk = *sl.blk;
     for (const auto &rr : blk.resistors)
-      gens.push_back({sl.map(rr.nodeTerminal1), sl.map(rr.nodeTerminal2), kT4 / rr.resistance_ohms});
+      if (!rr.noiseless) gens.push_back({sl.map(rr.nodeTerminal1), sl.map(rr.nodeTerminal2), kT4 / rr.resistance_ohms});
     for (size_t i = 0; i < blk.switches.size(); ++i) {  // thermal noise of the conductance the small-signal matrix holds
       const auto &sw = blk.switches[i];
       const bool on = switchesAsSolved && sl.st && i < sl.st->swOn.size() && sl.st->swOn[i];

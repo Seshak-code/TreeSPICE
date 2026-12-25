@@ -88,6 +88,11 @@ public:
         const compute::orchestration::SimulationRequestDTO&,
         const EngineCallbacks& = {}) = 0;
 
+    // .sp: S, Y and Z parameters between the netlist's ports over its .sp sweep (extended.sp), with the noise figure when it asks.
+    virtual compute::orchestration::SimulationResponseDTO runSp(
+        const compute::orchestration::SimulationRequestDTO&,
+        const EngineCallbacks& = {}) = 0;
+
     // .pss: the periodic steady state for the netlist's .pss card by shooting Newton (the period as waveformPoints,
     // extended.pss the shooting's outcome).
     virtual compute::orchestration::SimulationResponseDTO runPss(
