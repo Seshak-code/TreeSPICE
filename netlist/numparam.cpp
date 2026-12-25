@@ -829,22 +829,49 @@ std::string text(const Expr &e) {
 
 thread_local Random *rng = nullptr;
 
-double Random::normal() {
-    ++draws;
-    // Box-Muller from two uniforms in (0, 1]: exact to the generator's 53 bits
-    const double u1 = (double)((gen() >> 11) + 1) * 0x1.0p-53, u2 = (double)(gen() >> 11) * 0x1.0p-53;
-    return std::sqrt(-2.0 * std::log(u1)) * std::cos(6.283185307179586 * u2);
+// The i-th of a permutation of 0 .. n - 1 chosen by key, with nothing stored: a hash of the next power of two that is one to one, again until it falls inside
+static uint32_t permuted(uint32_t i, uint32_t n, uint32_t key) {  // Kensler, "Correlated Multi-Jittered Sampling", 2013
+    uint32_t w = n - 1;
+    for (int s : {1, 2, 4, 8, 16}) w |= w >> s;
+    do {
+        i ^= key; i *= 0xe170893d; i ^= key >> 16; i ^= (i & w) >> 4; i ^= key >> 8; i *= 0x0929eb3f; i ^= key >> 23; i ^= (i & w) >> 1; i *= 1 | key >> 27;
+        i *= 0x6935fa69; i ^= (i & w) >> 11; i *= 0x74dcb303; i ^= (i & w) >> 2; i *= 0x9e501cc3; i ^= (i & w) >> 2; i *= 0xc860a3df; i &= w; i ^= i >> 5;
+    } while (i >= n);
+    return (i + key) % n;
 }
 
-double Random::uniform() {
-    ++draws;
-    return (double)(gen() >> 11) * 0x1.0p-52 - 1.0;
+double Random::unit() {
+    const uint64_t draw = draws++;
+    if (!samples) return (double)(gen() >> 11) * 0x1.0p-53;
+    // The draw's strata, each sample in one of its own, the same for all samples: from the seed and the draw's number; and somewhere in it
+    std::seed_seq mix{(uint32_t)seed, (uint32_t)(seed >> 32), (uint32_t)draw, (uint32_t)(draw >> 32)};
+    uint32_t keys[2];
+    mix.generate(keys, keys + 2);
+    std::mt19937 place(keys[1] ^ (sample * 0x9e3779b9u));
+    return (permuted(sample, samples, keys[0]) + (place() + 0.5) * 0x1.0p-32) / samples;
 }
+
+double Random::normal() {
+    if (!samples) {
+        ++draws;
+        // Box-Muller from two uniforms in (0, 1]: exact to the generator's 53 bits
+        const double u1 = (double)((gen() >> 11) + 1) * 0x1.0p-53, u2 = (double)(gen() >> 11) * 0x1.0p-53;
+        return std::sqrt(-2.0 * std::log(u1)) * std::cos(6.283185307179586 * u2);
+    }
+    // the value a normal variable is below with the stratum's probability: Newton on erfc from a rough start
+    const double p = unit(), q = p < 0.5 ? p : 1 - p, t = std::sqrt(-2 * std::log(q));
+    double x = t - (2.30753 + 0.27061 * t) / (1 + t * (0.99229 + 0.04481 * t));  // Abramowitz & Stegun 26.2.22
+    for (int k = 0; k < 4; ++k) x += (0.5 * std::erfc(x / std::sqrt(2.0)) - q) * std::sqrt(2 * M_PI) * std::exp(x * x / 2);
+    return p < 0.5 ? -x : x;
+}
+
+double Random::uniform() { return 2 * unit() - 1.0; }
 
 std::vector<std::pair<int, std::string>> expand(std::vector<std::pair<int, std::string>> lines, int &errLine, double tempC,
-                                                const std::map<std::string, double> &overrides, uint64_t seed) {
+                                                const std::map<std::string, double> &overrides, uint64_t seed, uint32_t samples, uint32_t sample) {
     temperC = tempC;
     Random r{std::mt19937_64(seed)};
+    r.seed = seed, r.samples = samples, r.sample = sample;
     rng = &r;
     struct Done { ~Done() { rng = nullptr; } } done;  // also when the expansion throws
     return Expander(errLine, overrides).run(lines);  // run moves the lines into the top level and the bodies

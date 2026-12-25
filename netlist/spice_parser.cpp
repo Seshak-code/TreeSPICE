@@ -532,11 +532,17 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                 for (size_t i = 1; i + 1 < t.size(); ++i) if (toUpper(t[i]) == "TEMP") try { circuitC = parseValue(t[i + 1]); } catch (...) {}
         }
         // .options seed=N | random: the statistical functions' generator (ngspice's; 1 when none, its default)
-        uint64_t seed = 1;
+        uint64_t seed = 1, samples = 0, sample = 1;
         for (const auto& [n, l] : lines) {
             const auto t = tokenize(l);
             if (t.empty() || (toUpper(t[0]) != ".OPTIONS" && toUpper(t[0]) != ".OPTION")) continue;
             for (size_t i = 1; i < t.size(); ++i) {
+                if (const std::string k = toUpper(t[i]); k == "LHS" || k == "SAMPLE") {
+                    incLine = n;
+                    const std::string v = i + 1 < t.size() ? t[i + 1] : "";
+                    if (v.empty() || v.size() > 9 || v.find_first_not_of("0123456789") != std::string::npos || std::stoull(v) == 0) throw std::runtime_error(".options " + t[i] + "=" + v + ": a positive whole number");
+                    (k == "LHS" ? samples : sample) = std::stoull(v);
+                }
                 if (toUpper(t[i]) != "SEED") continue;
                 incLine = n;
                 const std::string v = i + 1 < t.size() ? toUpper(t[i + 1]) : "";
@@ -546,7 +552,8 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                 else seed = std::stoull(v);
             }
         }
-        lines = numparam::expand(std::move(lines), incLine, circuitC, paramOverrides, seed);  // .param expressions, subckt parameters, .if
+        if (samples && sample > samples) throw std::runtime_error(".options sample=" + std::to_string(sample) + " is past lhs=" + std::to_string(samples));
+        lines = numparam::expand(std::move(lines), incLine, circuitC, paramOverrides, seed, (uint32_t)samples, (uint32_t)(sample - 1));  // .param expressions, subckt parameters, .if
     } catch (const std::exception& e) { return fail(incLine, e.what()); }
 
     // .param values are global in SPICE: resolve them before any card uses one
@@ -645,7 +652,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                             continue;
                         }
                         if (k == "HIER") { flatten_ = kv ? v == 0.0 : false; if (kv) ++i; continue; }  // S3: the quotient circuit
-                        if (k == "SEED") { if (i + 1 < tok.size()) ++i; continue; }  // numparam::expand's generator: read before
+                        if (k == "SEED" || k == "LHS" || k == "SAMPLE") { if (i + 1 < tok.size()) ++i; continue; }  // numparam::expand's generator: read before
                         if (!kv) { if (k != "SCALE" && k != "GMINSTEPS") std::cerr << "Warning: .options " << k << " is ignored\n"; continue; }
                         ++i;
                         if (k == "GMINSTEPS") env.gmin_stepping = v != 0.0;

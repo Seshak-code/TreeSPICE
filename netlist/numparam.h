@@ -47,6 +47,10 @@ using Lookup = std::function<bool(const std::string &, double &)>;
 struct Random {
     std::mt19937_64 gen;
     uint64_t draws = 0;
+    // Latin hypercube sampling (.options lhs=N sample=K): each draw's range in N parts of one probability, and each of the N runs, all of one seed, in another of them
+    uint64_t seed = 1;
+    uint32_t samples = 0, sample = 0;  // 0: independent draws; else this run's, from 0
+    double unit();     // [0, 1)
     double normal();   // N(0, 1), Box-Muller (the same numbers on every platform; std::normal_distribution is not)
     double uniform();  // [-1, 1)
 };
@@ -65,7 +69,7 @@ std::string text(const Expr &e);
 std::vector<std::pair<int, std::string>> expand(std::vector<std::pair<int, std::string>> lines,
                                                 int &errLine, double tempC = 27.0,  // tempC: TEMPER
                                                 const std::map<std::string, double> &overrides = {},  // upper-case global .param values that win over the netlist's
-                                                uint64_t seed = 1);  // the statistical functions' generator (.options seed)
+                                                uint64_t seed = 1, uint32_t samples = 0, uint32_t sample = 0);  // the statistical functions' generator (.options seed, lhs, sample)
 
 // Evaluate node i. Env: time(), ref(k) (the Dual of e.refs[k]), strict (constants: /0 is an error).
 template <class Env>
