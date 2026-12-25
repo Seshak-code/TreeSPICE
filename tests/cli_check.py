@@ -255,6 +255,24 @@ def main():
     pq = sum(r[2] * r[3] for r in got) / N
     if strata != [list(range(N))] * 4 or abs(pq) > 0.5: fail(f"lhs: strata {strata}, the two devices' correlation {pq}")
     else: print("PASS", "lhs", f"{N} runs, one in each stratum of every draw; mean {sum(r[0] for r in got) / N:.4f}, correlation of two devices {pq:.2f}")
+    # Draws from a file, each a normal variable's value, named in their order; a uniform one by its place in the distribution; a file of another length is refused
+    net, values = os.path.join(tmp, "draws.cir"), os.path.join(tmp, "my draws.txt")
+    deck = "d\n.options seed=7{}\n.param g=agauss(5,3,3) twice='2*g'\n.subckt one a\n.param r=agauss(0,1,1)\nV1 a 0 {{r+aunif(0,1)}}\n.ends\n.subckt two b\nX3 b one\n.ends\nV1 g 0 {{twice}}\nX1 p one\nX2 q two\nR1 g 0 1\nR3 p 0 1\nR4 q 0 1\n.op\n.end\n"
+    def op(numbers):
+        open(values, "w").write("\n".join(map(str, numbers)) + "\n")
+        open(net, "w").write(deck.format(' draws="my draws.txt"').replace("{{", "{").replace("}}", "}"))
+        raw = os.path.join(tmp, "draws.raw")
+        r = subprocess.run([a.treespice, "-r", raw, net], capture_output=True, text=True)
+        if r.returncode: return r.stdout + r.stderr
+        plot = read_raw(raw)[0]
+        return [plot["rows"][0][[v[0].lower() for v in plot["vars"]].index(f"v({n})")].real for n in "gpq"]
+    open(net, "w").write(deck.format("").replace("{{", "{").replace("}}", "}"))
+    names = subprocess.run([a.treespice, "--draws", net], capture_output=True, text=True, check=True).stdout.split()
+    got, short, longer = op([2, 1, 0, -1, 1.5]), op([2, 1]), op([0] * 6)
+    want = [14, 1, -1 + 2 * NormalDist().cdf(1.5) - 1]
+    if names != ["G", "X1.R", "X1.V1", "X2.X3.R", "X2.X3.V1"] or max(abs(x - y) for x, y in zip(got, want)) > 1e-9 or "more random numbers than the 2" not in short or "draws 5 random numbers" not in longer:
+        fail(f"draws: {names}, {got} for {want}; {short[-120:]}; {longer[-120:]}")
+    else: print("PASS", "draws", names, "given from a file")
     # a .save name there is none of fails before the run (this one would take minutes), and a nested source's current is ngspice's v.x1.vm
     for name, stop, good in (("i(x1.vm)", "1", False), ("v(nowhere)", "1", False), ("i(v.x1.vm)", "20n", True)):
         net = os.path.join(tmp, "save.cir")

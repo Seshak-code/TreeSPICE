@@ -131,6 +131,8 @@ public:
     // array of 1e9 cells (S3). XSPICE devices, .global nets inside a subcircuit and an .ic / .nodeset on a
     // subcircuit's node from outside (x1.n) need the expansion then.
     void setFlatten(bool flatten) { flatten_ = flatten; }
+    // Filled by parse with a name for each random number the netlist draws, in order: the instance's path and the parameter it is for
+    void setDrawNames(std::vector<std::string>* names) { drawNames_ = names; }
 
 private:
     // ── Value and Token Helpers ────────────────────────────────────────
@@ -212,6 +214,7 @@ private:
     // internal nodes); X cards are expanded after the whole file is read, so
     // a subcircuit may be defined after use and may contain X cards itself.
     bool             flatten_ = true;
+    std::vector<std::string>* drawNames_ = nullptr;  // setDrawNames
     bool             inSubckt_ = false;
     std::string      subcktName_;
     std::vector<std::string> subcktPorts_;

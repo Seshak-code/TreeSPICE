@@ -39,6 +39,19 @@ struct Expr {
     }
 };
 
+// The words of a line, at its blanks (what >> into a string gives, without a stream: a model library is a million of them)
+inline std::vector<std::string> splitWords(const std::string &t) {
+    std::vector<std::string> w;
+    const auto blank = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    for (size_t i = 0; i < t.size();) {
+        while (i < t.size() && blank(t[i])) ++i;
+        const size_t from = i;
+        while (i < t.size() && !blank(t[i])) ++i;
+        if (i > from) w.emplace_back(t, from, i - from);
+    }
+    return w;
+}
+
 using Lookup = std::function<bool(const std::string &, double &)>;
 
 // Monte Carlo: while a netlist expands, the statistical functions draw from the generator expand() seeds
@@ -50,6 +63,10 @@ struct Random {
     // Latin hypercube sampling (.options lhs=N sample=K): each draw's range in N parts of one probability, and each of the N runs, all of one seed, in another of them
     uint64_t seed = 1;
     uint32_t samples = 0, sample = 0;  // 0: independent draws; else this run's, from 0
+    const std::vector<double> *given = nullptr;  // .options draws=FILE: the values of normal variables, one a draw in the netlist's order, instead of the generator
+    std::vector<std::string> *names = nullptr;   // filled with a name per draw: the instance's path and the parameter (or element) it is for
+    std::string at;                              // that name, now
+    double next();     // the next of given
     double unit();     // [0, 1)
     double normal();   // N(0, 1), Box-Muller (the same numbers on every platform; std::normal_distribution is not)
     double uniform();  // [-1, 1)
@@ -69,7 +86,8 @@ std::string text(const Expr &e);
 std::vector<std::pair<int, std::string>> expand(std::vector<std::pair<int, std::string>> lines,
                                                 int &errLine, double tempC = 27.0,  // tempC: TEMPER
                                                 const std::map<std::string, double> &overrides = {},  // upper-case global .param values that win over the netlist's
-                                                uint64_t seed = 1, uint32_t samples = 0, uint32_t sample = 0);  // the statistical functions' generator (.options seed, lhs, sample)
+                                                uint64_t seed = 1, uint32_t samples = 0, uint32_t sample = 0,  // the statistical functions' generator (.options seed, lhs, sample)
+                                                const std::vector<double> *given = nullptr, std::vector<std::string> *names = nullptr);  // (.options draws)
 
 // Evaluate node i. Env: time(), ref(k) (the Dual of e.refs[k]), strict (constants: /0 is an error).
 template <class Env>

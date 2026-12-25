@@ -11,6 +11,7 @@
 #include "../physics/physics_constants.h"
 #include "../physics/device_temp.h"
 #include "../physics/xspice_analog.h"
+#include <regex>
 #include <sstream>
 #include <iomanip>
 #include <fstream>
@@ -35,19 +36,13 @@ std::string SPICEParser::toUpper(const std::string& s) {
 }
 
 std::vector<std::string> SPICEParser::tokenize(const std::string& line) {
-    std::vector<std::string> tokens;
-    std::istringstream iss(line);
-    std::string tok;
-
     // Handle parenthesized waveform args: PULSE(v1 v2 td ...) → flatten
     std::string flat = line;
     for (auto& c : flat) {
         if (c == '(' || c == ')' || c == ',' || c == '=') c = ' ';
     }
 
-    std::istringstream flatStream(flat);
-    while (flatStream >> tok) tokens.push_back(tok);
-    return tokens;
+    return numparam::splitWords(flat);
 }
 
 // numparam's generated names, NAME|3 (a specialized subcircuit) and SUB|MODEL (a model
@@ -533,7 +528,21 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
         }
         // .options seed=N | random: the statistical functions' generator (ngspice's; 1 when none, its default)
         uint64_t seed = 1, samples = 0, sample = 1;
-        for (const auto& [n, l] : lines) {
+        std::vector<double> given;  // .options draws="FILE": the draws themselves, one number a line, each a normal variable's
+        bool drawn = false;
+        for (auto& [n, l] : lines) {
+            static const std::regex file(R"x(\bdraws\s*=\s*("[^"]*"|\S+))x", std::regex::icase);
+            if (std::smatch m; toUpper(l.substr(0, 7)) == ".OPTION" && std::regex_search(l, m, file)) {
+                incLine = n;
+                std::string path = m[1];
+                if (path.front() == '"') path = path.substr(1, path.size() - 2);
+                std::ifstream in(path.empty() || path[0] == '/' || baseDir.empty() ? path : baseDir + "/" + path);
+                if (!in) throw std::runtime_error(".options draws: cannot open " + path);
+                for (double x; in >> x;) given.push_back(x);
+                if (!in.eof()) throw std::runtime_error(".options draws: " + path + " holds something that is no number, after " + std::to_string(given.size()) + " of them");
+                drawn = true;
+                l = std::string(m.prefix()) + std::string(m.suffix());
+            }
             const auto t = tokenize(l);
             if (t.empty() || (toUpper(t[0]) != ".OPTIONS" && toUpper(t[0]) != ".OPTION")) continue;
             for (size_t i = 1; i < t.size(); ++i) {
@@ -553,7 +562,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
             }
         }
         if (samples && sample > samples) throw std::runtime_error(".options sample=" + std::to_string(sample) + " is past lhs=" + std::to_string(samples));
-        lines = numparam::expand(std::move(lines), incLine, circuitC, paramOverrides, seed, (uint32_t)samples, (uint32_t)(sample - 1));  // .param expressions, subckt parameters, .if
+        lines = numparam::expand(std::move(lines), incLine, circuitC, paramOverrides, seed, (uint32_t)samples, (uint32_t)(sample - 1), drawn ? &given : nullptr, drawNames_);  // .param expressions, subckt parameters, .if
     } catch (const std::exception& e) { return fail(incLine, e.what()); }
 
     // .param values are global in SPICE: resolve them before any card uses one
