@@ -241,6 +241,13 @@ def main():
     if not (len(runs["1"]) < len(runs["10.5n"]) < 0.8 * len(runs[""]) and {11.0, 22.0, 33.0, 99.0} <= met and all(abs(v - mean[""]) < 2e-3 for v in mean.values())):
         fail(f"minbreak: {[len(r) for r in runs.values()]} points, means {mean}, met {sorted(met)[:12]}")
     else: print("PASS", "minbreak", [len(r) for r in runs.values()], "points")
+    # a .save name there is none of fails before the run (this one would take minutes), and a nested source's current is ngspice's v.x1.vm
+    for name, stop, good in (("i(x1.vm)", "1", False), ("v(nowhere)", "1", False), ("i(v.x1.vm)", "20n", True)):
+        net = os.path.join(tmp, "save.cir")
+        open(net, "w").write(f"s\nV1 a 0 pulse(0 1 0 1n 1n 5n 10n)\nX1 a b s\nR1 b 0 1k\n.subckt s p q\nVm p m 0\nR1 m q 1k\n.ends\n.save {name} v(b)\n.tran 1n {stop}\n.end\n")
+        r = subprocess.run([a.treespice, "-r", os.path.join(tmp, "save.raw"), net], capture_output=True, text=True, timeout=30)
+        if (r.returncode == 0) != good or (not good and name not in r.stderr): fail(f"save {name}: exit {r.returncode}, {r.stderr.strip()[:200]}")
+        else: print("PASS", "save", name)
     # expressions: v(a)*2 + 1 and v(a,b) equal their pieces (ngspice's .print cannot do arithmetic)
     for kind, card, cells in (("dc", ".dc V1 0 5 1", 1), ("ac", ".ac dec 1 100 1k", 2)):
         net = os.path.join(tmp, "expr.cir")

@@ -77,7 +77,7 @@ static SimulationResponseDTO stepToResponse(const SolverStep& step,
 // every node at every step. Indices into the solution's nodes and branches, ascending; all: no .save.
 // hierarchical (S3): one column per name, top-level and named by an output (its node may be another name's); the
 // names, lower case, then name the columns.
-struct KeptColumns { bool all = true; std::vector<int> nodes, branches; std::vector<std::string> nodeNames, branchNames; };
+struct KeptColumns { bool all = true; std::vector<int> nodes, branches; std::vector<std::string> nodeNames, branchNames; std::string missing; };  // missing: the .save names there are none of
 static KeptColumns keptColumns(const SPICEParseResult& parsed, const CircuitSim& sim) {
     KeptColumns k;
     auto lower = [](std::string x) { for (auto& c : x) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return x; };
@@ -111,14 +111,17 @@ static KeptColumns keptColumns(const SPICEParseResult& parsed, const CircuitSim&
             if (!save || all || brs.count(lower(name))) { k.branches.push_back(idx); k.branchNames.push_back(lower(name)); }
         return k;
     }
-    if (!save || all) return k;
-    k.all = false;
+    if (!save) return k;
     const auto branches = sim.branchNames(parsed.netlist);
     std::set<int> ni, bi;
     for (const auto& n : nodes)
-        if (const auto it = parsed.nodeIndex.find(n); it != parsed.nodeIndex.end() && it->second >= 1) ni.insert(it->second - 1);
+        if (const auto it = parsed.nodeIndex.find(n); it != parsed.nodeIndex.end()) { if (it->second >= 1) ni.insert(it->second - 1); }
+        else if (n != "0" && n != "GND" && n.find('#') == std::string::npos) k.missing += " v(" + lower(n) + ")";
     for (const auto& b : brs)
         if (const auto it = std::find(branches.begin(), branches.end(), b); it != branches.end()) bi.insert((int)(it - branches.begin()));
+        else k.missing += " i(" + b + ")";
+    if (all) return k;
+    k.all = false;
     k.nodes.assign(ni.begin(), ni.end());
     k.branches.assign(bi.begin(), bi.end());
     return k;
@@ -735,6 +738,11 @@ SimulationResponseDTO SessionImpl::dispatch_tran_internal(const SimulationReques
     SimulationResponseDTO result;
     uint64_t stepIdx = 0;
     const KeptColumns kept = keptColumns(parsed, sim);  // .save: each step stores only these columns
+    if (!kept.missing.empty()) {  // now, not after an hour
+        result.converged = false;
+        result.errorDetail = "the netlist has no" + kept.missing + " to save (a node, or the current of a voltage source, E, H or L; inside a subcircuit v(x1.node), i(v.x1.name))";
+        return result;
+    }
     const size_t fullNodes = (size_t)netlist.numGlobalNodes, fullBranches = sim.branchNames(netlist).size();
     const std::string err = sim.runTransient(
         netlist, dt, stopTime, uic, [&](const SolverStep& step) {
