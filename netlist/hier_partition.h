@@ -315,8 +315,8 @@ private:
             if (!s.ctrlName.empty()) throw std::runtime_error(where + ": W switches are not supported unflattened yet");
         // R, C, L, V, I are equal by value, every field (the build fails when one gains a field: keep this whole);
         // the rest by identity, the same element of the same definition
-        static_assert(fields<Resistor>() == 16 && fields<Capacitor>() == 17 && fields<Inductor>() == 13 &&
-                          fields<VoltageSource>() == 27 && fields<CurrentSource>() == 27,
+        static_assert(fields<Resistor>() == 17 && fields<Capacitor>() == 17 && fields<Inductor>() == 13 &&
+                          fields<VoltageSource>() == 30 && fields<CurrentSource>() == 27,
                       "an R/C/L/V/I struct gained or lost a field: update its descriptor in hier_partition.h (and the count here)");
         auto source = [&](char kind, double dc, const std::string& type, double acm, double acp, const double* pulse,
                           const double* sine, const std::vector<double>& pt, const std::vector<double>& pv, double ptd, double pr,
@@ -335,7 +335,7 @@ private:
                 const auto& r = b.resistors[i];
                 id = color({2, 'R', strId(r.model_name), strId(r.expression), bits(r.resistance_ohms), bits(r.width_m),
                             bits(r.length_m), bits(r.tc1), bits(r.tc2), r.tc1Given, r.tc2Given, bits(r.m), bits(r.ac_ohms),
-                            bits(r.inst.temp), bits(r.inst.dtemp), bits(r.tcFactor)});
+                            bits(r.inst.temp), bits(r.inst.dtemp), bits(r.tcFactor), r.noiseless});
             } else if (kind == 'C') {
                 const auto& c = b.capacitors[i];
                 id = color({2, 'C', strId(c.model_name), strId(c.expression), bits(c.capacitance_farads), bits(c.width_m),
@@ -351,6 +351,7 @@ private:
                 const double sine[6] = {v.sine_vo, v.sine_va, v.sine_freq, v.sine_td, v.sine_theta, v.sine_phase};
                 id = source('V', v.voltage_V, v.type, v.ac_mag, v.ac_phase, pulse, sine, v.pwl_t, v.pwl_v, v.pwl_td, v.pwl_r, v.wf,
                             v.expression, v.m);
+                if (v.port) id = color({3, 'V', id, v.port, bits(v.z0)});  // its portNode is a terminal of its Z0 resistor
             } else if (kind == 'I') {
                 const auto& v = b.currentSources[i];
                 const double pulse[7] = {v.pulse_v1, v.pulse_v2, v.pulse_td, v.pulse_tr, v.pulse_tf, v.pulse_pw, v.pulse_per};

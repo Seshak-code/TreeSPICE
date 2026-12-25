@@ -184,7 +184,14 @@ def main():
     base = "r\nV1 1 0 DC 1 AC 1\nR1 1 2 1k\nR2 2 0 1k\nC1 2 0 1n\n"
     for name, card, src in (("noise", ".noise v(2) V1 dec 2 1 100", base), ("noisei", ".noise v(2) I1 dec 2 1 100",
                             "r\nI1 0 1 DC 1m AC 1\nR1 1 2 1k\nR2 2 0 1k\nC1 2 0 1n\n"), ("tf", ".tf v(2) V1", base),
-                            ("sens", ".sens v(2)", base), ("sensac", ".sens v(2) ac dec 2 1 100", base)):
+                            ("sens", ".sens v(2)", base), ("sensac", ".sens v(2) ac dec 2 1 100", base),
+                            # S, Y, Z and the noise figures of an amplifier (16.85 C is the noise figure's 290 K; ngspice's
+                            # is the circuit's own temperature), and three ports of unlike impedance
+                            ("sp", ".sp dec 5 1meg 20g 1", "r\n.temp 16.85\nV1 in 0 dc 0 ac 1 portnum 1 z0 50\nV2 out 0 dc 0 portnum 2 z0 75\n"
+                             "C1 in b 10n\nC2 c out 10n\nRb vcc b 100k\nRc vcc c 470\nVcc vcc 0 5\nLe e 0 0.5n\nQ1 c b e qn\n"
+                             ".model qn npn is=1e-16 bf=120 rb=40 re=1 rc=5 cje=0.6p cjc=0.15p tf=12p vaf=60 kf=0\n"),
+                            ("sp3", ".sp lin 7 100meg 3g", "r\nV1 a 0 portnum 1 z0 50\nV2 b 0 dc 0 portnum 2\nV3 c 0 z0 100 portnum 3\n"
+                             "R1 a m 16.7\nR2 b m 20\nR3 c m 30\nL1 m n 3n\nC1 n 0 2p\n")):
         net = os.path.join(tmp, "raw_" + name + ".cir")
         open(net, "w").write(src + card + "\n.end\n")
         ref = os.path.join(tmp, "raw_" + name + ".ng.raw")

@@ -93,6 +93,11 @@ struct SPICEParseResult {
     std::string   stbSweep, stbProbe;
     int           stbPoints = 0;
     double        stbStart = 0.0, stbStop = 0.0;
+    bool          hasSP = false;     // .sp dec|oct|lin n fstart fstop [donoise]: S parameters between the ports (VoltageSource::port)
+    std::string   spSweep;
+    int           spPoints = 0;
+    double        spStart = 0.0, spStop = 0.0;
+    bool          spNoise = false;
     // .pac / .pnoise: their sweeps and sidebands (each needs the deck's .pss)
     bool          hasPAC = false, hasPNOISE = false;
     std::string   pacSweep, pnoiseSweep;

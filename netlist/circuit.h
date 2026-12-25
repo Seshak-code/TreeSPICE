@@ -97,6 +97,7 @@ struct Resistor {
     bool tc1Given = false, tc2Given = false;  // an instance TC overrides the model's
     double m = 1.0;                 // M=: parallel copies (applied by the parser's model resolution)
     double ac_ohms = NAN;           // AC=: the resistance .ac uses (NaN: resistance_ohms)
+    bool noiseless = false;         // a port's Z0 (ngspice's has no noise; a noise figure counts the source's own by definition)
     InstTemp inst;
     double tcFactor = 1.0;          // resistance_ohms / nominal: .dc sweeps the nominal value
 };
@@ -208,6 +209,9 @@ struct VoltageSource {
     // Waveform Parameters (SPICE-like)
     double ac_mag = 0.0;     // AC Magnitude (Small Signal)
     double ac_phase = 0.0;   // AC Phase
+    // PORTNUM n [Z0 ohms]: port n of .sp. The source then stands behind its Z0, between n+ (portNode) and nodePositive
+    int port = 0, portNode = 0;
+    double z0 = 50.0;
     
     // PULSE(v1 v2 td tr tf pw per)
     double pulse_v1 = 0.0;   // Initial value

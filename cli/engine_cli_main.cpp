@@ -73,7 +73,7 @@ std::vector<std::string> analysisCards(const std::string& text) {
         ls >> kw;
         for (auto& c : kw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (kw == ".op" || kw == ".dc" || kw == ".ac" || kw == ".tran" || kw == ".noise" || kw == ".pz" || kw == ".sens" || kw == ".tf" ||
-            kw == ".stb" || kw == ".pss" || kw == ".pac" || kw == ".pnoise" || kw == ".hb")
+            kw == ".stb" || kw == ".sp" || kw == ".pss" || kw == ".pac" || kw == ".pnoise" || kw == ".hb")
             kinds.push_back(kw.substr(1));
     }
     return kinds;
@@ -180,6 +180,32 @@ OutputTable stbTable(const SimulationResponseDTO& r) {
     t.complexData = true;
     t.scale = r.extended.stb.frequencies;
     t.columns = {{"loopgain", "notype", r.extended.stb.loopGain, true}};
+    return t;
+}
+
+// .sp: one plot under ngspice's vector names, S_i_j (port i observed, port j driven), Y and Z, and its noise figures
+OutputTable spTable(const SimulationResponseDTO& r) {
+    const auto& p = r.extended.sp;
+    OutputTable t;
+    t.plotName = "SP Analysis";
+    t.scaleName = "frequency";
+    t.complexData = true;
+    t.scale = p.frequencies;
+    const auto column = [&](const std::string& name, const char* type, const std::function<std::complex<double>(size_t)>& of) {
+        std::vector<std::complex<double>> v;
+        for (size_t k = 0; k < p.frequencies.size(); ++k) v.push_back(of(k));
+        t.columns.push_back({name, type, v, true});
+    };
+    for (const auto& [letter, m] : {std::pair{"s", &p.s}, {"y", &p.y}, {"z", &p.z}})
+        for (int i = 0; i < p.ports; ++i)
+            for (int j = 0; j < p.ports; ++j)
+                column(std::string(letter) + "_" + std::to_string(i + 1) + "_" + std::to_string(j + 1), *letter == 's' ? "s-param" : *letter == 'y' ? "admittance" : "impedance", [&, at = (size_t)(i * p.ports + j), m = m](size_t k) { return (*m)[k][at]; });
+    if (!p.nf.empty()) {
+        column("nf", "decibel", [&](size_t k) { return p.nf[k]; });
+        column("sopt", "notype", [&](size_t k) { return p.sopt[k]; });
+        column("nfmin", "decibel", [&](size_t k) { return p.nfmin[k]; });
+        column("rn", "impedance", [&](size_t k) { return p.rn[k]; });
+    }
     return t;
 }
 
@@ -453,6 +479,7 @@ int main(int argc, char** argv) {
                                 : an.kind == "sens" ? session->runSens(an.req, cb)
                                 : an.kind == "tf"   ? session->runTF(an.req, cb)
                                 : an.kind == "stb"  ? session->runStb(an.req, cb)
+                                : an.kind == "sp"   ? session->runSp(an.req, cb)
                                 : an.kind == "pss"  ? session->runPss(an.req, cb)
                                 : an.kind == "pac"  ? session->runPac(an.req, cb)
                                 : an.kind == "pnoise" ? session->runPnoise(an.req, cb)
@@ -494,6 +521,9 @@ int main(int argc, char** argv) {
             } else if (an.kind == "stb") {
                 out << stbMargins(r);
                 if (!rawPath.empty()) writeRaw(rawFile, stbTable(r), title(text), ascii);
+            } else if (an.kind == "sp") {
+                out << ".sp: " << r.extended.sp.ports << (r.extended.sp.ports == 1 ? " port, " : " ports, ") << r.extended.sp.frequencies.size() << " frequencies\n";
+                if (!rawPath.empty()) writeRaw(rawFile, spTable(r), title(text), ascii);
             } else if (an.kind == "pss") {
                 const auto& p = r.extended.pss;
                 out << "PSS converged in " << p.iterations << " Newton iterations (x(T) - x(0) at " << p.residual

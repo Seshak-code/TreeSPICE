@@ -1388,6 +1388,19 @@ public:
     std::string error;
   };
   StbResult solveStb(TensorNetlist &netlist, const std::vector<double> &freqs, const std::string &probe);
+  // sp: S parameters between the circuit's ports (voltage sources behind their Z0), one solve a port on the AC system: with port j's
+  // source at 1 V and the others at 0, S_ij = (2 V_i - (i == j)) sqrt(Z0_j / Z0_i), V_i the voltage at port i. Each frequency's
+  // matrix is n by n, row the port observed, column the port driven. Y and Z follow from S; one that does not exist (Z of a series
+  // element) is infinite. noise (two ports): the circuit's own noise as port currents, their correlation matrix, and from it the
+  // noise figure at port 1's Z0, the least there is, the source reflection that gives it, and Rn, T0 = 290 K.
+  struct SpResult {
+    int ports = 0;
+    std::vector<std::vector<std::complex<double>>> s, y, z;  // [frequency][row * ports + column]
+    std::vector<double> nf, nfmin, rn;                       // dB, dB, ohm
+    std::vector<std::complex<double>> sopt;
+    std::string error;
+  };
+  SpResult solveSp(TensorNetlist &netlist, const std::vector<double> &freqs, bool noise);
   // pss: the periodic steady state of a circuit its sources drive at period T, by shooting Newton. The shooting
   // starts at the first period boundary at or after tstab (the transient runs there from the DC operating point);
   // each iteration runs one period from x0 on `points` equal ticks, and Newton solves (I - M) dx = x(T) - x0, M the

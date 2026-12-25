@@ -54,6 +54,7 @@ public:
     SimulationResponseDTO runSens(const SimulationRequestDTO&,
                                    const EngineCallbacks&) override;
     SimulationResponseDTO runStb(const SimulationRequestDTO&, const EngineCallbacks& = {}) override;
+    SimulationResponseDTO runSp(const SimulationRequestDTO&, const EngineCallbacks& = {}) override;
     SimulationResponseDTO runPss(const SimulationRequestDTO&, const EngineCallbacks& = {}) override;
     SimulationResponseDTO runPac(const SimulationRequestDTO&, const EngineCallbacks& = {}) override;
     SimulationResponseDTO runPnoise(const SimulationRequestDTO&, const EngineCallbacks& = {}) override;
