@@ -661,6 +661,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                         else if (k == "ITL2") env.itl2 = (int)positive(k, v);
                         else if (k == "ITL4") env.itl4 = (int)positive(k, v);
                         else if (k == "MAXORD") env.maxord = (int)positive(k, v);
+                        else if (k == "MINBREAK") env.minbreak = positive(k, v);
                         else if (k == "BYPASS") env.bypass = v != 0.0;  // (TREESPICE_BYPASS=0 too, at instantiateOsdi)
                         else if (k != "SCALE") std::cerr << "Warning: .options " << k << " is ignored\n";
                     }

@@ -291,17 +291,17 @@ public:
     // VS node (using the previous step's stored hist.i).  This prevents the
     // Lyapunov energy check from flagging normal RC charging as instability —
     // the cap current from hist reflects the actual energy the source delivers.
-    for (const auto &vs : netlist.globalBlock.voltageSources) {
-        int nPos = vs.nodePositive;
-        double V = std::abs(vs.voltage_V);
-        for (size_t ci = 0; ci < netlist.globalBlock.capacitors.size(); ++ci) {
+    if (!netlist.globalBlock.voltageSources.empty()) {
+        std::vector<double> capCurrent(current_voltages.size() + 1, 0.0);  // per node: a grid has thousands of each
+        for (size_t ci = 0; ci < netlist.globalBlock.capacitors.size() && ci < netlist.globalState.capacitorState.size(); ++ci) {
             const auto &c = netlist.globalBlock.capacitors[ci];
-            if (c.nodePlate1 != nPos && c.nodePlate2 != nPos) continue;
-            if (ci < netlist.globalState.capacitorState.size() &&
-                !netlist.globalState.capacitorState[ci].i.empty()) {
-                power_in += V * std::abs(netlist.globalState.capacitorState[ci].i[0]);
-            }
+            const auto &i = netlist.globalState.capacitorState[ci].i;
+            if (i.empty()) continue;
+            for (const int n : {(int)c.nodePlate1, c.nodePlate2 == c.nodePlate1 ? 0 : (int)c.nodePlate2})
+                if (n > 0 && n < (int)capCurrent.size()) capCurrent[n] += std::abs(i[0]);
         }
+        for (const auto &vs : netlist.globalBlock.voltageSources)
+            if (vs.nodePositive > 0 && vs.nodePositive < (int)capCurrent.size()) power_in += std::abs(vs.voltage_V) * capCurrent[vs.nodePositive];
     }
     // Safety Margin for Voltage Sources/Norton Equivalents (Heuristic)
     // We allow energy to grow if there is significant voltage activity, scaling with system size
@@ -413,6 +413,7 @@ public:
   struct TranLoop {
     double step = 0, dtMin = 0, endTol = 0, hMax = 0, h = 0, t = 0;
     bool landedOnCorner = false;
+    double lastCorner = 0.0;  // the last one landed on (the start before any)
     int tinySteps = 0;
     int accepted = 0;  // steps taken so far
     std::vector<std::function<double(double)>> corners;  // next waveform corner after x, per source

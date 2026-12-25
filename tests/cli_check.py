@@ -226,6 +226,21 @@ def main():
             files.append([ln for ln in open(raw, "rb").read().split(b"\n") if not ln.startswith(b"Date:")])
         if files[0] != files[1] or len(files[0]) < 10: fail(f"raw stream {'ascii' if ascii_ else 'binary'}: differs from the stored path's")
         else: print("PASS", "raw stream", "ascii" if ascii_ else "binary")
+    # .options minbreak: corners closer than that to the last one landed on are stepped over; the rest are still met, and the answer stays
+    corners = " ".join(f"{k}n {(k * 7 % 5) / 5}" for k in range(101))
+    runs = {}
+    for gap in ("", "10.5n", "1"):
+        net, raw = os.path.join(tmp, "minbreak.cir"), os.path.join(tmp, "minbreak.raw")
+        open(net, "w").write(f"m\nI1 0 a PWL({corners})\nR1 a 0 1\nC1 a 0 5n\n" + (f".options minbreak={gap}\n" if gap else "") + ".tran 1n 100n\n.end\n")
+        subprocess.run([a.treespice, "-r", raw, net], capture_output=True, check=True)
+        plot = read_raw(raw)[0]
+        k = [v[0].lower() for v in plot["vars"]].index("v(a)")
+        runs[gap] = [(r[0].real, r[k].real) for r in plot["rows"]]
+    met = {round(t * 1e9, 6) for t, _ in runs["10.5n"]}
+    mean = {g: sum((b[0] - a_[0]) * (a_[1] + b[1]) / 2 for a_, b in zip(r, r[1:])) / 100e-9 for g, r in runs.items()}
+    if not (len(runs["1"]) < len(runs["10.5n"]) < 0.8 * len(runs[""]) and {11.0, 22.0, 33.0, 99.0} <= met and all(abs(v - mean[""]) < 2e-3 for v in mean.values())):
+        fail(f"minbreak: {[len(r) for r in runs.values()]} points, means {mean}, met {sorted(met)[:12]}")
+    else: print("PASS", "minbreak", [len(r) for r in runs.values()], "points")
     # expressions: v(a)*2 + 1 and v(a,b) equal their pieces (ngspice's .print cannot do arithmetic)
     for kind, card, cells in (("dc", ".dc V1 0 5 1", 1), ("ac", ".ac dec 1 100 1k", 2)):
         net = os.path.join(tmp, "expr.cir")

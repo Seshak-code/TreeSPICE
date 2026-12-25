@@ -934,15 +934,17 @@ void CircuitSim::startTransient(TensorNetlist &netlist, const std::vector<double
   capByDelay(netlist.globalBlock);
   for (const auto &[name, blk] : netlist.blockDefinitions) capByDelay(blk);
   tran_.h = std::min(tran_.h, tran_.hMax);
-  tran_.t = t0;
+  tran_.t = tran_.lastCorner = t0;
 }
 
 std::string CircuitSim::advanceTo(TensorNetlist &netlist, double stop,
                                   const std::function<bool(const SolverStep &)> &onPoint) {
-  auto &[step, dtMin, endTol, hMax, h, t, landedOnCorner, tinySteps, accepted, corners] = tran_;
+  auto &[step, dtMin, endTol, hMax, h, t, landedOnCorner, lastCorner, tinySteps, accepted, corners] = tran_;
   // A corner (or digital event) this close counts as reached, as ngspice's CKTminBreak (5e-5 maxStep): an adc_bridge
   // crossing and an event a delay after an earlier one landed 5e-19 s apart, a step below stepTransient's floor.
   const double minBreak = std::max(endTol, 5e-5 * hMax);
+  const double apart = netlist.environment.minbreak;
+  const auto ahead = [&](const auto &next) { return next(std::max(t + minBreak, apart > 0.0 ? lastCorner + apart : t)); };
   while (stop - t > endTol) {
     // A step that would leave less than minBreak before the stop takes the stop instead (ngspice's delmin): ticks
     // h apart drift short by ulps until the remainder is a 1e-19 s sliver no step survives
@@ -970,7 +972,7 @@ std::string CircuitSim::advanceTo(TensorNetlist &netlist, double stop,
     }
     bool toCorner = false;
     for (const auto &next : corners)
-      if (next(t + minBreak) - t <= hTry) { hTry = next(t + minBreak) - t; toCorner = true; }
+      if (const double at = ahead(next); at - t <= hTry) { hTry = at - t; toCorner = true; }
     // The second step is backward Euler too (ngspice stays at order 1 until LTE allows 2): the
     // first step's i history is the start inrush, and a trapezoid step on it rings +-dI forever
     // (OSDI devices at a UIC start, +-0.1 A on i(vdd)); BE stores the relaxed current instead.
@@ -1039,9 +1041,10 @@ std::string CircuitSim::advanceTo(TensorNetlist &netlist, double stop,
       if (!ramps.empty()) tranCorners(netlist);
     }
     if (landedOnCorner) {
+      lastCorner = t;
       lteHold_ = 3;
       double gap = std::numeric_limits<double>::infinity();
-      for (const auto &next : corners) gap = std::min(gap, next(t + minBreak) - t);
+      for (const auto &next : corners) gap = std::min(gap, ahead(next) - t);
       h = std::min(h, 0.1 * std::min(intended, gap));
     }
   }
