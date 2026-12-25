@@ -1,3 +1,6 @@
+#include <unordered_map>
+#include <mutex>
+#include <map>
 #include <filesystem>
 #include "osdi_device.h"
 
@@ -61,13 +64,19 @@ SimParas simParas(double *gmin) { return SimParas{kSimNames, gmin, kSimStrNames,
 
 // The parameter of d named `name` (any alias, case-insensitive), or NONE.
 uint32_t findParam(const Descriptor *d, const std::string &name) {
-    const std::string n = lower(name);
-    for (uint32_t i = 0; i < d->num_params; ++i) {
-        const ParamOpvar &p = d->param_opvar[i];
-        for (uint32_t a = 0; a <= p.num_alias; ++a)
-            if (p.name[a] && lower(p.name[a]) == n) return i;
-    }
-    return NONE;
+    // each descriptor's names once: a card of three hundred against PSP's nine hundred, for every device of a Monte Carlo sample, was a third of a small run
+    static std::mutex m;
+    static std::map<const Descriptor *, std::unordered_map<std::string, uint32_t>> all;
+    std::lock_guard<std::mutex> lock(m);
+    auto [it, isNew] = all.try_emplace(d);
+    if (isNew)
+        for (uint32_t i = 0; i < d->num_params; ++i) {
+            const ParamOpvar &p = d->param_opvar[i];
+            for (uint32_t a = 0; a <= p.num_alias; ++a)
+                if (p.name[a]) it->second.emplace(lower(p.name[a]), i);
+        }
+    const auto at = it->second.find(lower(name));
+    return at == it->second.end() ? NONE : at->second;
 }
 
 void writeParam(const Descriptor *d, void *inst, void *model, uint32_t id, double value, uint32_t flags,

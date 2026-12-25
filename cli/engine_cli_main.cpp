@@ -4,6 +4,7 @@
 // Runs the netlist's .op/.dc/.ac/.tran/.noise cards in file order, prints the .print tables
 // (or the operating point), and writes an ngspice raw file with -r. Exit 0 when every analysis
 // converged, 1 on a failure, 2 on a usage error.
+#include "netlist/spice_parser.h"
 #include "engine_api/isimulation_engine.h"
 #include "engine_api/simulation_session.h"
 #include "engine_api/simulation_dto.h"
@@ -41,6 +42,7 @@ const char* kUsage =
     "  --cpu            double-precision CPU solve (default: mixed precision, GPU when available)\n"
     "  --op | --tran STEP STOP | --ac dec|oct|lin N FSTART FSTOP | --dc SRC START STOP STEP\n"
     "                   run this analysis instead of the netlist's cards (numbers take SI suffixes: 10u, 1meg)\n"
+    "  --draws          name each random number the netlist draws, one a line in order, and stop (.options draws=FILE gives their values)\n"
     "  -h, --help       this text\n"
     "  -v, --version    print the version\n"
     "Output: .print tran|ac|dc|op expr... prints a table; expr is v(a), v(a,b)*2, i(v1), vdb(out),\n"
@@ -372,7 +374,7 @@ OutputTable sensTable(const SimulationResponseDTO& r) {
 
 int main(int argc, char** argv) {
     std::string netlistPath, logPath, rawPath;
-    bool ascii = false, cpu = false;
+    bool ascii = false, cpu = false, draws = false;
     std::vector<Analysis> overrides;
     auto engine = ISimulationEngine::create();
     for (int i = 1; i < argc; ++i) {
@@ -390,6 +392,7 @@ int main(int argc, char** argv) {
         else if (a == "-r") rawPath = next(1)[0];
         else if (a == "--ascii") ascii = true;
         else if (a == "--cpu") cpu = true;
+        else if (a == "--draws") draws = true;
         else if (a == "--op") overrides.push_back({"op", {}});
         else if (a == "--tran") {
             const auto v = next(2);
@@ -428,6 +431,15 @@ int main(int argc, char** argv) {
         if (!logFile) { std::cerr << "treespice: cannot write " << logPath << "\n"; return 1; }
     }
     std::ostream& out = logPath.empty() ? std::cout : logFile;
+    if (draws) {
+        std::vector<std::string> names;
+        acutesim::SPICEParser parser;
+        parser.setDrawNames(&names);
+        const auto parsed = parser.parse(text, netlistPath.find('/') == std::string::npos ? "" : netlistPath.substr(0, netlistPath.rfind('/')));
+        if (!parsed.success) { std::cerr << "treespice: " << parsed.errorMessage << "\n"; return 1; }
+        for (const auto& n : names) out << n << "\n";
+        return 0;
+    }
     std::ofstream rawFile;
     if (!rawPath.empty()) {
         rawFile.open(rawPath, std::ios::binary);

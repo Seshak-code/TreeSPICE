@@ -535,6 +535,7 @@ struct SimulationEnvironment {
     // .options the solver honours (ngspice names and defaults). itl4 0: the engine's own transient limit (50).
     double reltol = 1e-3, abstol = 1e-12, vntol = 1e-6, trtol = 7.0, gmin = 1e-12, rshunt = 0.0;
     int itl1 = 100, itl2 = 50, itl4 = 0, maxord = 2;
+    double minbreak = 0.0;             // s: corners closer than this to the last one landed on are stepped over; 0: ngspice's 5e-5 of the largest step
     bool gear = false;                 // .options method=gear
     bool bypass = true;                // .options bypass=0: no device bypass, and no per-device copy of its last evaluation
 };

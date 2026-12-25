@@ -226,6 +226,60 @@ def main():
             files.append([ln for ln in open(raw, "rb").read().split(b"\n") if not ln.startswith(b"Date:")])
         if files[0] != files[1] or len(files[0]) < 10: fail(f"raw stream {'ascii' if ascii_ else 'binary'}: differs from the stored path's")
         else: print("PASS", "raw stream", "ascii" if ascii_ else "binary")
+    # .options minbreak: corners closer than that to the last one landed on are stepped over; the rest are still met, and the answer stays
+    corners = " ".join(f"{k}n {(k * 7 % 5) / 5}" for k in range(101))
+    runs = {}
+    for gap in ("", "10.5n", "1"):
+        net, raw = os.path.join(tmp, "minbreak.cir"), os.path.join(tmp, "minbreak.raw")
+        open(net, "w").write(f"m\nI1 0 a PWL({corners})\nR1 a 0 1\nC1 a 0 5n\n" + (f".options minbreak={gap}\n" if gap else "") + ".tran 1n 100n\n.end\n")
+        subprocess.run([a.treespice, "-r", raw, net], capture_output=True, check=True)
+        plot = read_raw(raw)[0]
+        k = [v[0].lower() for v in plot["vars"]].index("v(a)")
+        runs[gap] = [(r[0].real, r[k].real) for r in plot["rows"]]
+    met = {round(t * 1e9, 6) for t, _ in runs["10.5n"]}
+    mean = {g: sum((b[0] - a_[0]) * (a_[1] + b[1]) / 2 for a_, b in zip(r, r[1:])) / 100e-9 for g, r in runs.items()}
+    if not (len(runs["1"]) < len(runs["10.5n"]) < 0.8 * len(runs[""]) and {11.0, 22.0, 33.0, 99.0} <= met and all(abs(v - mean[""]) < 2e-3 for v in mean.values())):
+        fail(f"minbreak: {[len(r) for r in runs.values()]} points, means {mean}, met {sorted(met)[:12]}")
+    else: print("PASS", "minbreak", [len(r) for r in runs.values()], "points")
+    # Latin hypercube sampling: over N runs each draw falls once in every N-th of its distribution, whichever draw it is; two draws are not alike
+    N, got = 40, []
+    from statistics import NormalDist
+    for k in range(1, N + 1):
+        net = os.path.join(tmp, "lhs.cir")
+        open(net, "w").write(f"l\n.options seed=7 lhs={N} sample={k}\n.param g=agauss(0,1,1) u=aunif(0,1)\n.subckt one a\nV1 a 0 {{agauss(0,1,1)}}\n.ends\nV1 g 0 {{g}}\nV2 u 0 {{u}}\nX1 p one\nX2 q one\nR1 g 0 1\nR2 u 0 1\nR3 p 0 1\nR4 q 0 1\n.op\n.end\n")
+        raw = os.path.join(tmp, "lhs.raw")
+        subprocess.run([a.treespice, "-r", raw, net], capture_output=True, check=True)
+        plot = read_raw(raw)[0]
+        got.append([plot["rows"][0][[v[0].lower() for v in plot["vars"]].index(f"v({n})")].real for n in "gupq"])
+    strata = [sorted(int((NormalDist().cdf(r[c]) if c != 1 else (r[c] + 1) / 2) * N) for r in got) for c in range(4)]
+    pq = sum(r[2] * r[3] for r in got) / N
+    if strata != [list(range(N))] * 4 or abs(pq) > 0.5: fail(f"lhs: strata {strata}, the two devices' correlation {pq}")
+    else: print("PASS", "lhs", f"{N} runs, one in each stratum of every draw; mean {sum(r[0] for r in got) / N:.4f}, correlation of two devices {pq:.2f}")
+    # Draws from a file, each a normal variable's value, named in their order; a uniform one by its place in the distribution; a file of another length is refused
+    net, values = os.path.join(tmp, "draws.cir"), os.path.join(tmp, "my draws.txt")
+    deck = "d\n.options seed=7{}\n.param g=agauss(5,3,3) twice='2*g'\n.subckt one a\n.param r=agauss(0,1,1)\nV1 a 0 {{r+aunif(0,1)}}\n.ends\n.subckt two b\nX3 b one\n.ends\nV1 g 0 {{twice}}\nX1 p one\nX2 q two\nR1 g 0 1\nR3 p 0 1\nR4 q 0 1\n.op\n.end\n"
+    def op(numbers):
+        open(values, "w").write("\n".join(map(str, numbers)) + "\n")
+        open(net, "w").write(deck.format(' draws="my draws.txt"').replace("{{", "{").replace("}}", "}"))
+        raw = os.path.join(tmp, "draws.raw")
+        r = subprocess.run([a.treespice, "-r", raw, net], capture_output=True, text=True)
+        if r.returncode: return r.stdout + r.stderr
+        plot = read_raw(raw)[0]
+        return [plot["rows"][0][[v[0].lower() for v in plot["vars"]].index(f"v({n})")].real for n in "gpq"]
+    open(net, "w").write(deck.format("").replace("{{", "{").replace("}}", "}"))
+    names = subprocess.run([a.treespice, "--draws", net], capture_output=True, text=True, check=True).stdout.split()
+    got, short, longer = op([2, 1, 0, -1, 1.5]), op([2, 1]), op([0] * 6)
+    want = [14, 1, -1 + 2 * NormalDist().cdf(1.5) - 1]
+    if names != ["G", "X1.R", "X1.V1", "X2.X3.R", "X2.X3.V1"] or max(abs(x - y) for x, y in zip(got, want)) > 1e-9 or "more random numbers than the 2" not in short or "draws 5 random numbers" not in longer:
+        fail(f"draws: {names}, {got} for {want}; {short[-120:]}; {longer[-120:]}")
+    else: print("PASS", "draws", names, "given from a file")
+    # a .save name there is none of fails before the run (this one would take minutes), and a nested source's current is ngspice's v.x1.vm
+    for name, stop, good in (("i(x1.vm)", "1", False), ("v(nowhere)", "1", False), ("i(v.x1.vm)", "20n", True)):
+        net = os.path.join(tmp, "save.cir")
+        open(net, "w").write(f"s\nV1 a 0 pulse(0 1 0 1n 1n 5n 10n)\nX1 a b s\nR1 b 0 1k\n.subckt s p q\nVm p m 0\nR1 m q 1k\n.ends\n.save {name} v(b)\n.tran 1n {stop}\n.end\n")
+        r = subprocess.run([a.treespice, "-r", os.path.join(tmp, "save.raw"), net], capture_output=True, text=True, timeout=30)
+        if (r.returncode == 0) != good or (not good and name not in r.stderr): fail(f"save {name}: exit {r.returncode}, {r.stderr.strip()[:200]}")
+        else: print("PASS", "save", name)
     # expressions: v(a)*2 + 1 and v(a,b) equal their pieces (ngspice's .print cannot do arithmetic)
     for kind, card, cells in (("dc", ".dc V1 0 5 1", 1), ("ac", ".ac dec 1 100 1k", 2)):
         net = os.path.join(tmp, "expr.cir")
