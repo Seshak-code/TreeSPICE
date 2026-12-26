@@ -260,6 +260,7 @@ private:
     std::string resolveAt_;                 // block being resolved
     const SensParam* sens_ = nullptr;       // one parameter of one device overridden (a .sens perturbation)
     ModelCard sensCard_;                    // that device's card with the override
+    bool binPerFinger_ = false;             // .options wnflag: a binned MOSFET's card by W/NF
     double scale_ = 1.0;                    // .option scale: MOSFET W, L, PD, PS (and AD, AS squared)                              // every .model name (first pass)
     std::map<std::string, std::shared_ptr<osdi::Model>> osdiModels_; // per card, shared by its N devices
 
