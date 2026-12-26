@@ -1672,6 +1672,18 @@ int main() {
         check(!bad.converged && bad.errorDetail.find("integration method") != std::string::npos,
               ".options method=euler is refused: " + bad.errorDetail);
     }
+    {   // BSIM4's stress effect on mobility (Berkeley's manual, 14.1): u0 goes by (1 + rho) / (1 + rho_ref), rho = KU0 (1/(SA + L/2) + 1/(SB + L/2)). ngspice 47
+        // computes it and then writes the unstressed value over it (b4*temp.c, "low field mobility multiplier"), in each of its BSIM4s: there SA and SB change VTH0 and VSAT alone
+        double amps[2];
+        for (int k = 0; k < 2; ++k) {
+            const auto r = run(PrecisionMode::Native_F64, std::string("stress\nVD d 0 1m\nVG g 0 1.5\nM1 d g 0 0 nm W=10u L=1u ") + (k ? "SA=0.5u SB=0.5u" : "") +
+                               "\n.model nm nmos level=54 version=4.5 vth0=0.4 u0=0.04 ua=0 ub=0 uc=0 rdsw=0 vsat=1e7 ku0=2e-7 saref=1u sbref=1u\n.op\n.end\n");
+            amps[k] = r.converged && !r.waveformPoints.empty() && !r.waveformPoints.back().branchCurrents.empty() ? std::abs(r.waveformPoints.back().branchCurrents[0]) : 0;
+        }
+        const double rho = 2e-7 * 2 / 1e-6, ref = 2e-7 * 2 / 1.5e-6;
+        check(amps[0] > 1e-7 && std::abs(amps[1] / amps[0] / ((1 + rho) / (1 + ref)) - 1) < 1e-3,
+              "BSIM4: SA and SB strain the channel's mobility by KU0 (" + std::to_string(amps[1] / amps[0]) + ", by hand " + std::to_string((1 + rho) / (1 + ref)) + ")");
+    }
     std::printf("\n%s (%d failure%s)\n", g_fail ? "FAILED" : "ALL PASSED", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }
