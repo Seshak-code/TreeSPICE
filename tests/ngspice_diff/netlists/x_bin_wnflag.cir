@@ -1,0 +1,12 @@
+* .options wnflag=1: a binned BSIM4's card by its width a finger, and '$' comments (SkyWater's files have both)
+.options wnflag=1
+.param vdd = 1.8 $ the supply, volt
++ wide = '2e-6'	$ Units: meter
+VDD d 0 {vdd} $ comment
+VG g 0 DC 1.2
+M1 d g 0 0 nb W={wide} L=0.15u NF=2 $ 1 um a finger: nb.0
+M2 d g 0 0 nb W={wide} L=0.15u NF=1 $ nb.1
+.model nb.0 nmos level=54 version=4.5 lmin=0.1u lmax=1u wmin=0.5u wmax=1.5u toxe=4n vth0=0.40 u0=0.03
+.model nb.1 nmos level=54 version=4.5 lmin=0.1u lmax=1u wmin=1.5u wmax=5u toxe=4n vth0=0.70 u0=0.03
+.dc VG 0 1.8 0.1
+.end

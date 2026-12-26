@@ -408,6 +408,10 @@ cada846 docs(roadmap): add verified engine feature list and support status
 fe2c077 chore: ignore graphify-out code-graph artifacts
 ```
 `git log 97a0735..HEAD` has the full messages.
+- **Update 2026-12-26 (Claude Code, branch `mac/sky130`, PR #41): what SkyWater 130's own files need.** `$` after a space or a comma starts a comment; `.options wnflag=1` picks a binned MOSFET's card
+  by W/NF. **Deliberate divergence:** BSIM4's stress effect on mobility (`KU0` with `SA`, `SB`). ngspice 47 computes it and then writes the unstressed value over it (`b4*temp.c`, "low field mobility
+  multiplier", in each of its BSIM4s), so there `SA` and `SB` move the threshold and the saturation velocity alone. Ours is Berkeley's equation (`test_engine_fixes`, against a hand calculation), and SkyWater's
+  Liberty agrees with it: its inverter is within 3 % with it, 17 % off without. Do not compare decks with `SA` and `SB` against ngspice where `KU0` is not 0.
 
 ## 1. The owner's direction (do not drift from this)
 

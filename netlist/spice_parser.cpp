@@ -264,6 +264,13 @@ std::vector<std::pair<int, std::string>> SPICEParser::preprocessLines(
         auto semiPos = line.find(';');
         if (semiPos != std::string::npos)
             line = line.substr(0, semiPos);
+        // and '$' after a space or a comma, outside quotes (ngspice's rule; SkyWater's files say a value's unit so)
+        char quote = 0;
+        for (size_t c = 0; c < line.size(); ++c) {
+            if (quote) { if (line[c] == quote) quote = 0; }
+            else if (line[c] == '"' || line[c] == '\'') quote = line[c];
+            else if (line[c] == '$' && (c == 0 || line[c - 1] == ' ' || line[c - 1] == '\t' || line[c - 1] == ',')) { line.resize(c); break; }
+        }
 
         // Strip trailing whitespace
         while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back())))
@@ -475,6 +482,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
     params_.clear();
     cardLine_.clear();
     scale_ = 1.0;
+    binPerFinger_ = false;
     osdiModels_.clear();
 
     auto lines = preprocessLines(netlistText);
@@ -578,6 +586,8 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                 if (toUpper(tok[i]) == "SCALE") {
                     try { scale_ = parseValue(tok[i + 1]); } catch (const std::exception& e) { return fail(lineNum, e.what()); }
                     if (!(scale_ > 0.0)) return fail(lineNum, ".option scale must be > 0");
+                } else if (toUpper(tok[i]) == "WNFLAG") {
+                    try { binPerFinger_ = parseValue(tok[i + 1]) != 0.0; } catch (const std::exception& e) { return fail(lineNum, e.what()); }
                 }
         if (!tok.empty() && toUpper(tok[0]) == ".OSDI") {  // load compiled Verilog-A modules up front
             try {
@@ -679,7 +689,7 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
                         else if (k == "MAXORD") env.maxord = (int)positive(k, v);
                         else if (k == "MINBREAK") env.minbreak = positive(k, v);
                         else if (k == "BYPASS") env.bypass = v != 0.0;  // (TREESPICE_BYPASS=0 too, at instantiateOsdi)
-                        else if (k != "SCALE") std::cerr << "Warning: .options " << k << " is ignored\n";
+                        else if (k != "SCALE" && k != "WNFLAG") std::cerr << "Warning: .options " << k << " is ignored\n";
                     }
                     // ponytail: chgtol has no counterpart in the engine's LTE (an absolute bound scaled by RELTOL and TRTOL): warned, ignored
                 }
@@ -1033,12 +1043,13 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
     };
     // A MOSFET's card: its own, or the bin of a family NAME.0, NAME.1, ... whose
     // [LMIN, LMAX] x [WMIN, WMAX] holds the device's L and W. ngspice's rule (probed
-    // on ngspice 45): edges inclusive within 1e-9 m, total W (not W/NF), and on a
-    // shared edge the card defined last wins (its model list is newest-first).
+    // on ngspice 45): edges inclusive within 1e-9 m, total W (.options wnflag=1: W/NF,
+    // the width the bin's own equations take), and on a shared edge the card defined last wins (its model list is newest-first).
     auto mosCard = [&](const Mosfet& m) -> const ModelCard* {
         const std::string name = toUpper(m.modelName);
         if (modelCards_.count(name)) return card(m.modelName);
         constexpr double eps = 1e-9;
+        const double w = binPerFinger_ ? m.w / std::max(1, m.extra.nf) : m.w;
         const ModelCard* best = nullptr;
         int bestLine = -1;
         for (auto it = modelCards_.lower_bound(name + "."); it != modelCards_.end() &&
@@ -1047,11 +1058,11 @@ SPICEParseResult SPICEParser::parse(const std::string& netlistText, const std::s
             const int line = cardLine_[".MODEL/" + it->first];
             if (line >= bestLine &&
                 c.get("LMIN", 0.0) - eps <= m.l && m.l <= c.get("LMAX", INFINITY) + eps &&
-                c.get("WMIN", 0.0) - eps <= m.w && m.w <= c.get("WMAX", INFINITY) + eps) { best = &c; bestLine = line; }
+                c.get("WMIN", 0.0) - eps <= w && w <= c.get("WMAX", INFINITY) + eps) { best = &c; bestLine = line; }
         }
         if (best) return best;
         std::ostringstream why;
-        why << m.instanceName << ": no bin of model " << m.modelName << " covers L=" << m.l << " W=" << m.w;
+        why << m.instanceName << ": no bin of model " << m.modelName << " covers L=" << m.l << " W=" << w;
         throw std::runtime_error(why.str());
     };
     // RD / RS (or RSH * NRD / NRS) of a level 1 MOSFET are series resistors to internal nodes, added here
